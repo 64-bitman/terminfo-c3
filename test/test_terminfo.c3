@@ -1,4 +1,4 @@
-module test_terminfo @test;
+module test_terminfo;
 
 import terminfo;
 import test_terminfo::linux;
@@ -15,7 +15,7 @@ const char[] SCREEN256_DATA = $embed("terminfo_files/s/screen-256color");
 <*
  Test each known capability against the expected value
 *>
-fn void test_terminfo()
+fn void test_terminfo() @test
 {
 	Terminfo ti;
 	ByteReader xterm_buf;
@@ -126,7 +126,7 @@ fn void test_terminfo()
 <*
  Test extended capabilities
 *>
-fn void test_extended()
+fn void test_extended() @test
 {
 	Terminfo ti;
 	ByteReader buf;
@@ -148,9 +148,37 @@ fn void test_extended()
 	test::@error(ti.ext_string_cap("HEY"), terminfo::CAP_ABSENT);
 }
 
+fn void out(void* udata, String str)
+{
+	DString* dstr = udata;
+	dstr.append(str);
+}
+
 <*
  Test expansion of paramaterized capability strings
 *>
-fn void test_params()
+fn void test_params() @test
 {
+	TerminfoState state;
+	DString dstr;
+
+	state.init(&out, &dstr, null, null);
+
+	dstr.init(mem);
+	defer dstr.free();
+
+	terminfo::format(&state, "%p1%:-.01d%{100}", 1, "hi")!!;
+
+	String str = dstr.str_view();
+	test::eq(str, "1");
+	dstr.clear();
+
+	terminfo::format(
+		&state,
+		"%?%p1%{1}%=%tFirst%e%p1%{2}%=%tSecond%eOther%;",
+		2,
+	)!!;
+
+	str = dstr.str_view();
+	test::eq(str, "Second");
 }

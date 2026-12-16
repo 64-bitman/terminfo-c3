@@ -265,7 +265,11 @@ fn void? read_string_section(
 
  @require (&in.size || &in.len) && &in.read
 *>
-fn void? Terminfo.init_from_stream(&self, Allocator allocator, InStream in)
+fn void? Terminfo.init_from_stream(
+	&self,
+	Allocator allocator,
+	InStream in
+) @nodiscard
 {
 	*self = { };
 	self.allocator = allocator;
