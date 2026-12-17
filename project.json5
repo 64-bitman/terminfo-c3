@@ -35,6 +35,9 @@
       // Additional libraries, sources
       // and overrides of global settings here.
     },
+    "example": {
+        "type": "executable"
+    }
   },
   // Global settings.
   // CPU name, used for optimizations in the LLVM backend.

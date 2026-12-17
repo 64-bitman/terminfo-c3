@@ -56,7 +56,7 @@ fn void? Terminfo.init(
 	&self,
 	Allocator allocator,
 	String term,
-	String terminfo_dir
+	String terminfo_dir = { }
 )
 {
 	if (term.len < 2) return INVALID_TERM~;
@@ -79,6 +79,14 @@ fn void? Terminfo.init(
 		defer fp.close();
 		self.init_from_stream(allocator, &fp)!;
 	};
+}
+
+<*
+ Return the type of terminfo loaded.
+*>
+fn TerminfoType Terminfo.get_type(&self)
+{
+	return self.type;
 }
 
 fn void? read_bools(bool[] arr, InStream in) @inline
