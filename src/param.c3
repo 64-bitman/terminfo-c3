@@ -14,12 +14,23 @@ excuse
 	INVALID_PARAMETER,
 	INVALID_PARAMETER_VALUE,
 	INVALID_VAR_NAME,
+	INVALID_PADDING,
+	DIVISION_BY_ZERO,
 	NOT_IN_IF_STATEMENT,
 	IF_STATEMENT_INCOMPLETE,
 	STACK_FULL
 }
 
+<*
+ Should append "str" somewhere
+*>
 alias TerminfoExpandOutFn = fn void(void* udata, String str);
+
+<*
+ "n": The delay in milliseconds
+ "force": If padding is mandatory ('/' flag)
+ "scale": If padding should scale with number of lines ('*' flag)
+*>
 alias TerminfoExpandPadFn = fn void(void* udata, sz n, bool force, bool scale);
 
 const STACK_SIZE @local = 128;
@@ -91,7 +102,21 @@ fn char*? skip_branch(char* ptr, bool stop_at_else) @local @inline
 }
 
 <*
+ Expand the capability string if it has any parameters in it. Up to 9
+ parameters are supported. Note that "str" must not contain any internal NUL
+ bytes.
 
+ @param state : "State to use, which will hold static variables"
+ @param str : "Capability string"
+ @param out : "Output function to use"
+ @param out_udata : "User data for output function"
+ @param param_vals : "Parameters, may only be String, char, or numeric types"
+ @param pad : "Function to call for padding (man 5 terminfo)"
+ @param pad_udata : "User data for pad function"
+
+ @require state != null
+ @require out != null
+ @require param_vals.len <= 9
 *>
 fn void? expand(
 	TerminfoState* state,
@@ -162,6 +187,51 @@ fn void? expand(
 		bool consumed  = true;
 		bool op_prefix = *ptr == '%';
 
+		if (pad != null && *ptr == '$' && ptr[1] == '<')
+		{
+			// Handle padding/delay
+			ptr += 2;
+
+			String s;
+			sz len       = 0;
+			bool got_dot = false;
+
+			while (ptr[len] != '\0')
+			{
+				if (ptr[len] == '.' && !got_dot)
+				{
+					got_dot = true;
+				}
+				else if (!ptr[len].is_digit())
+				{
+					break;
+				}
+				len++;
+			}
+
+			s = (String)((ptr)[:len]);
+			ptr += len;
+
+			bool force = false;
+			bool scale = false;
+
+			while (*ptr == '*' || *ptr == '/')
+			{
+				char flag = *ptr++;
+
+				if (flag == '*') scale = true;
+				if (flag == '/') force = true;
+			}
+			if (*ptr != '>') return INVALID_PADDING~;
+
+			int delay = s.to_int() ?? INVALID_PADDING~!;
+
+			pad(pad_udata, delay, force, scale);
+
+			ptr++;
+			continue;
+		}
+
 		if (op_prefix || keep_going)
 		{
 			char op = *++ptr;
@@ -226,9 +296,10 @@ fn void? expand(
 					ptr++;
 				case 'P':
 				case 'g':
+					char c = *++ptr;
+
 					if (!(*ptr).is_alpha()) return INVALID_PARAMETER~;
 
-					char c = *++ptr;
 					bool is_dyn = c.is_lower();
 
 					if (op == 'P')
@@ -329,8 +400,10 @@ fn void? expand(
 						case '*':
 							r.val.integer = a * b;
 						case '/':
+							if (b == 0) return DIVISION_BY_ZERO~;
 							r.val.integer = a / b;
 						case 'm':
+							if (b == 0) return DIVISION_BY_ZERO~;
 							r.val.integer = a % b;
 						case '&':
 							r.val.integer = a & b;
@@ -431,6 +504,10 @@ fn void? expand(
 	if (lookback != null) return UNEXPECTED_CHARACTER~;
 }
 
+<*
+ Helper function for expand() that returns a string. This will use the temp
+ allocator implicitly.
+*>
 fn String? expand_to_str(
 	Allocator allocator,
 	TerminfoState* state,

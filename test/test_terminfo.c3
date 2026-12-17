@@ -171,7 +171,7 @@ fn void test_params_basic() @test => @pool()
 	assert_expand(&state, "100%%", "100%");
 	assert_expand(&state, "%p1%d", "10", 10);
 	assert_expand(&state, "%p2%d,%p1%d", "2,1", 1, 2);
-	assert_expand(&state, "%p1%c", "A", 65);
+	assert_expand(&state, "%p1%c", "A", 'A');
 	assert_expand(&state, "%p1%s!", "hi!", "hi");
 	assert_expand(&state, "%p1%l%d", "5", "hello");
 }
@@ -273,4 +273,35 @@ fn void test_params_real_capabilities() @test => @pool()
 	assert_expand(&state, setaf, "\e[31m", 1);
 	assert_expand(&state, setaf, "\e[90m", 8);
 	assert_expand(&state, setaf, "\e[38;5;196m", 196);
+}
+
+fn void assert_pad(String str, String expected) @local => @pool()
+{
+	TerminfoState state;
+	state.init();
+
+	DString b;
+	b.tinit();
+
+	terminfo::expand(&state, str, fn (udata, s)
+	{
+		DString* b = udata;
+		b.append_string(s);
+	}, &b, pad: fn (udata, n, force, scale)
+	{
+		DString* b = udata;
+		b.appendf("[%d%s%s]", n, scale ? "*" : "", force ? "/" : "");
+	}, pad_udata: &b)!!;
+
+	test::eq(b.str_view(), expected);
+}
+
+fn void test_params_padding() @test
+{
+	assert_pad("a$<5>b", "a[5]b");
+	assert_pad("$<50>", "[50]");
+	assert_pad("$<3*>", "[3*]");
+	assert_pad("$<3/>", "[3/]");
+	assert_pad("$<3*/>", "[3*/]");
+	assert_pad("cost $5", "cost $5");
 }
