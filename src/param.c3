@@ -129,6 +129,7 @@ fn void? expand(
 )
 {
 	if (param_vals.len > 9) return TOO_MANY_PARAMETERS~;
+	if (str.len == 0) return;
 
 	Param[9] param_buf;
 	Param[] params;
