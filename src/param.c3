@@ -31,7 +31,12 @@ alias TerminfoExpandOutFn = fn void(void* udata, String str);
  "force": If padding is mandatory ('/' flag)
  "scale": If padding should scale with number of lines ('*' flag)
 *>
-alias TerminfoExpandPadFn = fn void(void* udata, sz n, bool force, bool scale);
+alias TerminfoExpandPadFn = fn void(
+	void* udata,
+	double n,
+	bool force,
+	bool scale
+);
 
 const STACK_SIZE @local = 128;
 
@@ -225,7 +230,7 @@ fn void? expand(
 			}
 			if (*ptr != '>') return INVALID_PADDING~;
 
-			int delay = s.to_int() ?? INVALID_PADDING~!;
+			double delay = s.to_double() ?? INVALID_PADDING~!;
 
 			pad(pad_udata, delay, force, scale);
 

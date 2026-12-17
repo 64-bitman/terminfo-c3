@@ -6,6 +6,7 @@ import test_terminfo::xterm256color;
 import test_terminfo::tmux;
 import test_terminfo::screen256color;
 import std::io;
+import std::math;
 
 const char[] XTERM256_DATA  = $embed("terminfo_files/x/xterm-256color");
 const char[] LINUX_DATA     = $embed("terminfo_files/l/linux");
@@ -152,10 +153,42 @@ macro void assert_expand(
 	TerminfoState* state,
 	String str,
 	String expected,
-	...
+	...,
+	String expected_pad = { }
 ) @local => @pool()
 {
-	String res = terminfo::expand_to_str(tmem, state, str, ...$vaarg)!!;
+	String res;
+
+	if (expected_pad != { })
+	{
+		DString b;
+		b.tinit();
+
+		res = terminfo::expand_to_str(
+			tmem,
+			state,
+			str,
+			...$vaarg,
+			pad: fn (udata, n, force, scale)
+		{
+			DString* b = udata;
+			if (math::abs(n - n.floor()) < 0.001)
+			{
+				b.appendf("[%d%s%s]", n, scale ? "*" : "", force ? "/" : "");
+			}
+			else
+			{
+				b.appendf("[%.1f%s%s]", n, scale ? "*" : "", force ? "/" : "");
+			}
+		}, pad_udata: &b)!!;
+
+
+		test::eq(b.str_view(), expected_pad);
+	}
+	else
+	{
+		res = terminfo::expand_to_str(tmem, state, str, ...$vaarg)!!;
+	}
 	test::eq(res, expected);
 }
 
@@ -275,33 +308,75 @@ fn void test_params_real_capabilities() @test => @pool()
 	assert_expand(&state, setaf, "\e[38;5;196m", 196);
 }
 
-fn void assert_pad(String str, String expected) @local => @pool()
+fn void test_params_padding() @test
 {
 	TerminfoState state;
 	state.init();
 
-	DString b;
-	b.tinit();
-
-	terminfo::expand(&state, str, fn (udata, s)
-	{
-		DString* b = udata;
-		b.append_string(s);
-	}, &b, pad: fn (udata, n, force, scale)
-	{
-		DString* b = udata;
-		b.appendf("[%d%s%s]", n, scale ? "*" : "", force ? "/" : "");
-	}, pad_udata: &b)!!;
-
-	test::eq(b.str_view(), expected);
+	assert_expand(&state, "a$<5>b", "ab", expected_pad: "[5]");
+	assert_expand(&state, "$<50>", "", expected_pad: "[50]");
+	assert_expand(&state, "$<3*>", "", expected_pad: "[3*]");
+	assert_expand(&state, "$<3/>", "", expected_pad: "[3/]");
+	assert_expand(&state, "$<3*/>", "", expected_pad: "[3*/]");
+	assert_expand(&state, "$<3.5*/>", "", expected_pad: "[3.5*/]");
+	assert_expand(&state, "cost $5", "cost $5");
 }
 
-fn void test_params_padding() @test
+fn void assert_error(fault expected, String str, params...) @local => @pool()
 {
-	assert_pad("a$<5>b", "a[5]b");
-	assert_pad("$<50>", "[50]");
-	assert_pad("$<3*>", "[3*]");
-	assert_pad("$<3/>", "[3/]");
-	assert_pad("$<3*/>", "[3*/]");
-	assert_pad("cost $5", "cost $5");
+	TerminfoState state;
+	state.init();
+	test::@error(
+		terminfo::expand_to_str(tmem, &state, str, ...params),
+		expected
+	);
+}
+
+fn void test_error_types() @test
+{
+	assert_error(terminfo::EXPECTED_INTEGER, "%p1%d", "hi");
+	assert_error(terminfo::EXPECTED_INTEGER, "%p1%c", "hi");
+	assert_error(terminfo::EXPECTED_INTEGER, "%p1%{1}%+%d", "hi");
+	assert_error(terminfo::EXPECTED_INTEGER, "%?%p1%tx%;", "hi");
+	assert_error(terminfo::EXPECTED_INTEGER, "%i", "a", "b");
+
+	assert_error(terminfo::EXPECTED_STRING, "%p1%s", 5);
+	assert_error(terminfo::EXPECTED_STRING, "%p1%l%d", 5);
+}
+
+fn void test_error_stack() @test => @pool()
+{
+	// Popping an empty stack
+	assert_error(terminfo::EXPECTED_PARAM, "%d");
+	assert_error(terminfo::EXPECTED_PARAM, "%{1}%+%d");
+
+	// %i needs two parameters
+	assert_error(terminfo::EXPECTED_PARAM, "%i", 1);
+
+	// STACK_SIZE is 128, so push 129 values
+	DString b;
+	b.tinit();
+	for (int i = 0; i < 129; i++) b.append_string("%{1}");
+
+	assert_error(terminfo::STACK_FULL, b.copy_str(tmem));
+}
+
+fn void test_error_syntax() @test
+{
+	assert_error(terminfo::UNEXPECTED_CHARACTER, "%");
+	assert_error(terminfo::UNEXPECTED_CHARACTER, "%3");
+	assert_error(terminfo::UNEXPECTED_CHARACTER, "%'a");
+	assert_error(terminfo::UNEXPECTED_CHARACTER, "%'ab'");
+}
+
+fn void test_error_conditionals() @test
+{
+	assert_error(terminfo::NOT_IN_IF_STATEMENT, "%;");
+	assert_error(terminfo::NOT_IN_IF_STATEMENT, "%e");
+	assert_error(terminfo::NOT_IN_IF_STATEMENT, "%p1%t", 1);
+
+	// missing %; on each path
+	assert_error(terminfo::IF_STATEMENT_INCOMPLETE, "%?%p1%tx", 1);
+	assert_error(terminfo::IF_STATEMENT_INCOMPLETE, "%?%p1%tx", 0);
+	assert_error(terminfo::IF_STATEMENT_INCOMPLETE, "%?%p1%ta%eb", 1);
 }
