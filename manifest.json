@@ -1,6 +1,7 @@
 {
   "version" : "0.1.0",
   "provides" : "terminfo",
+  "sources" : [ "src/terminfo.c3", "src/terminfo_defs.c3", "src/param.c3" ],
   "targets" : {
     "freebsd-x64" : {
       "link-args" : [],
@@ -48,16 +49,6 @@
       "linked-libraries" : []
     },
     "openbsd-x64" : {
-      "link-args" : [],
-      "dependencies" : [],
-      "linked-libraries" : []
-    },
-    "windows-aarch64" : {
-      "link-args" : [],
-      "dependencies" : [],
-      "linked-libraries" : []
-    },
-    "windows-x64" : {
       "link-args" : [],
       "dependencies" : [],
       "linked-libraries" : []
