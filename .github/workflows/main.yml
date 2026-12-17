@@ -1,0 +1,40 @@
+# Based on:
+# https://github.com/konimarti/toml.c3l/blob/master/.github/workflows/main.yml.
+# Full credit goes to them.
+
+name: CI
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'C3 compiler version to use'
+        required: false
+        default: 'v0.8.7'
+
+env:
+  C3_VERSION: v0.8.7
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup C3
+        shell: bash
+        run: |
+          VERSION="${{ github.event.inputs.version || env.C3_VERSION }}"
+          mkdir -p /opt/c3
+          wget -O /tmp/c3.tar.gz "https://github.com/c3lang/c3c/releases/download/${VERSION}/c3-linux.tar.gz"
+          tar -xvzf /tmp/c3.tar.gz -C /opt/c3 --strip-components=1
+          echo "/opt/c3" >> "$GITHUB_PATH"
+
+      - name: Run unit tests
+        run: |
+          c3c test
