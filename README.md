@@ -12,13 +12,13 @@ work for slightly older versions as well.
 Add the library to the `lib/` directory in your project. For example, as a git
 submodule:
 ```
-git submodule add https://github.com/64-bitman/terminfo-c3.git lib/terminfo
+git submodule add https://github.com/64-bitman/terminfo-c3.git lib/terminfo.c3l
 ```
 
 Then update your `project.json`:
 ```json
 "dependency-search-paths": [ "lib" ],
-"dependencies": [ "terminfo" ]...
+"dependencies": [ "terminfo" ]
 ```
 
 # Running tests
@@ -36,12 +36,14 @@ module myapp;
 import terminfo;
 import std::io;
 
-fn void main() => @pool()
+fn int main(String[] args) => @pool()
 {
+	if (args.len < 2) return 1;
+
 	Terminfo ti;
 
 	// Practical usage will catch faults and handle accordingly.
-	ti.init(tmem, "xterm-256color")!!;
+	ti.init(tmem, args[1])!!;
 
 	// boolean_cap(), number_cap(), and string_cap() will fault if the
 	// capability is absent or cancelled (see `man 5 term` for more
@@ -67,7 +69,7 @@ fn void main() => @pool()
 
 		io::printfn(
 			"Escape sequence returned by mouse responses: %s",
-			mouse_seq
+			mouse_seq.escape(tmem)
 		);
 
 		// Terminfo strings can have parameters (all the way to conditionals!),
@@ -91,5 +93,16 @@ fn void main() => @pool()
 
 		io::printfn("Expanded parameters: %s", expand.escape(tmem));
 	}
+	return 0;
 }
+```
+
+Example output:
+```
+$ build/example "xterm-256color"
+Supports alt key: true
+Number of columns: 80
+Escape sequence to trigger bell: "\x07"
+Escape sequence returned by mouse responses: "\x1b[<%i%p3%d;%p1%d;%p2%d;%?%p4%tM%em%;"
+Expanded parameters: "\x1b[<1;1;1;m"
 ```

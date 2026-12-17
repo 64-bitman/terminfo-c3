@@ -3,12 +3,14 @@ module myapp;
 import terminfo;
 import std::io;
 
-fn void main() => @pool()
+fn int main(String[] args) => @pool()
 {
+	if (args.len < 2) return 1;
+
 	Terminfo ti;
 
 	// Practical usage will catch faults and handle accordingly.
-	ti.init(tmem, "xterm-256color")!!;
+	ti.init(tmem, args[1])!!;
 
 	// boolean_cap(), number_cap(), and string_cap() will fault if the
 	// capability is absent or cancelled (see `man 5 term` for more
@@ -34,7 +36,7 @@ fn void main() => @pool()
 
 		io::printfn(
 			"Escape sequence returned by mouse responses: %s",
-			mouse_seq
+			mouse_seq.escape(tmem)
 		);
 
 		// Terminfo strings can have parameters (all the way to conditionals!),
@@ -58,4 +60,5 @@ fn void main() => @pool()
 
 		io::printfn("Expanded parameters: %s", expand.escape(tmem));
 	}
+	return 0;
 }
