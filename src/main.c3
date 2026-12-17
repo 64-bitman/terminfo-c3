@@ -56,7 +56,6 @@ fn void main() => @pool()
 			10
 		)!!;
 
-
 		io::printfn("Expanded parameters: %s", expand.escape(tmem));
 	}
 }
