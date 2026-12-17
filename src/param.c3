@@ -7,29 +7,26 @@ import std::io;
 excuse
 {
 	UNEXPECTED_CHARACTER,
+	TOO_MANY_PARAMETERS,
 	EXPECTED_PARAM,
 	EXPECTED_INTEGER,
 	EXPECTED_STRING,
 	INVALID_PARAMETER,
+	INVALID_PARAMETER_VALUE,
 	INVALID_VAR_NAME,
 	NOT_IN_IF_STATEMENT,
 	IF_STATEMENT_INCOMPLETE,
 	STACK_FULL
 }
 
-alias TerminfoFormatOutFn = fn void(void* udata, String str);
-alias TerminfoFormatPadFn = fn void(void* udata, sz n, bool force, bool scale);
+alias TerminfoExpandOutFn = fn void(void* udata, String str);
+alias TerminfoExpandPadFn = fn void(void* udata, sz n, bool force, bool scale);
 
 const STACK_SIZE @local = 128;
 
 struct TerminfoState
 {
 	Param[26] static_vars;
-
-	TerminfoFormatOutFn out;
-	void* out_udata;
-	TerminfoFormatPadFn pad;
-	void* pad_udata;
 }
 
 enum ParamType @local
@@ -48,20 +45,9 @@ struct Param @local
 	}
 }
 
-fn void TerminfoState.init(
-	&self,
-	TerminfoFormatOutFn out,
-	void* out_udata,
-	TerminfoFormatPadFn pad,
-	void* pad_udata
-)
+fn void TerminfoState.init(&self)
 {
 	mem::set(&self.static_vars, 0, self.static_vars.len * Param::size);
-
-	self.out = out;
-	self.out_udata = out_udata;
-	self.pad = pad;
-	self.pad_udata = pad_udata;
 }
 
 fn void? stack_push(Param[] stack, sz* stack_len, Param p) @local @inline
@@ -77,27 +63,69 @@ fn Param? stack_pop(Param[] stack, sz* stack_len) @local @inline
 }
 
 <*
+ Returns the position just after the matching %; (or %e, if stop_at_else)
+*>
+fn char*? skip_branch(char* ptr, bool stop_at_else) @local @inline
+{
+	int depth = 0;
+
+	while (*ptr != '\0')
+	{
+		if (*ptr++ != '%') continue;
+
+		switch (*ptr)
+		{
+			case '\0':
+				return IF_STATEMENT_INCOMPLETE~;
+			case '?':
+				depth++;
+			case ';':
+				if (depth == 0) return ptr + 1;
+				depth--;
+			case 'e':
+				if (depth == 0 && stop_at_else) return ptr + 1;
+		}
+		ptr++; // consume the op, so %% is handled correctly
+	}
+	return IF_STATEMENT_INCOMPLETE~;
+}
+
+<*
 
 *>
-macro void? format(TerminfoState* state, String str, ...)
+fn void? expand(
+	TerminfoState* state,
+	String str,
+	TerminfoExpandOutFn out,
+	void* out_udata,
+	param_vals...,
+	TerminfoExpandPadFn pad = null,
+	void* pad_udata = null
+)
 {
-	$if $vaarg.len > 9:
-		$error("Too many parameters for capability!");
-	$endif
+	if (param_vals.len > 9) return TOO_MANY_PARAMETERS~;
 
-	var $raw_params = { ...$vaarg };
-	Param[$vaarg.len] params;
+	Param[9] param_buf;
+	Param[] params;
 
-	$foreach $i, $p : $raw_params:
-		$if types::is_numerical($Typeof($p)):
-			params[$i].type = INTEGER;
-			params[$i].val.integer = (long)$p;
-		$endif
-		$if $Typeof($p) == String:
-			params[$i].type = STRING;
-			params[$i].val.str = $p;
-		$endif
-	$endforeach
+	foreach (idx, any param : param_vals)
+	{
+		if (param.type.kind.is_int())
+		{
+			param_buf[idx].type = INTEGER;
+			param_buf[idx].val.integer = types::any_to_int(param, long)!;
+		}
+		else if (param.type == String::typeid)
+		{
+			param_buf[idx].type = STRING;
+			param_buf[idx].val.str = param.as(String);
+		}
+		else
+		{
+			return INVALID_PARAMETER_VALUE~;
+		}
+		params = param_buf[:idx + 1];
+	}
 
 	if (str.len == 0) return;
 
@@ -108,20 +136,24 @@ macro void? format(TerminfoState* state, String str, ...)
 	char[32] buf;
 
 	Formatter fmt;
-	char* ptr = &str[0];
+	char* ptr     = &str[0];
+	void*[] udata = { out, out_udata };
 
 	fmt.init(fn (udata, c)
 	{
-		TerminfoState* state = udata;
-		state.out(state.out_udata, (String)(&c)[:1]);
-	}, state);
+		void** arr              = udata;
+		TerminfoExpandOutFn out = arr[0];
+		void* out_udata         = arr[1];
+		out(out_udata, (String)(&c)[:1]);
+	}, udata.ptr);
 
 	char* lookback  = null;
 	sz lookback_len = 0;
 
 	// Used to differentiate %- from %- flag in integer format
 	bool colon      = false;
-	int if_depth    = 0;
+	int if_depth    = 0; // %?
+	int then_depth;   // %t
 	bool if_true    = false;
 	bool keep_going = false;
 
@@ -137,8 +169,12 @@ macro void? format(TerminfoState* state, String str, ...)
 			switch (op)
 			{
 				case '%':
-					state.out(state.out_udata, "%");
+					out(out_udata, "%");
+					ptr++;
 				case 'd':
+				case 'o':
+				case 'x':
+				case 'X':
 					// Print integer with printf like semantics
 					Param p = stack_pop(&stack, &stack_len)!;
 
@@ -177,7 +213,8 @@ macro void? format(TerminfoState* state, String str, ...)
 						&& p.type != STRING) return EXPECTED_STRING~;
 
 					if (*ptr == 'c') fmt.printf("%c", p.val.integer)!;
-					if (*ptr == 's') state.out(state.out_udata, p.val.str);
+					if (*ptr == 's') out(out_udata, p.val.str);
+					ptr++;
 				case 'p':
 					// Push i'th parameter
 					int pidx = *++ptr - '0';
@@ -191,7 +228,7 @@ macro void? format(TerminfoState* state, String str, ...)
 				case 'g':
 					if (!(*ptr).is_alpha()) return INVALID_PARAMETER~;
 
-					char c = *ptr++;
+					char c = *++ptr;
 					bool is_dyn = c.is_lower();
 
 					if (op == 'P')
@@ -212,15 +249,19 @@ macro void? format(TerminfoState* state, String str, ...)
 
 						stack_push(&stack, &stack_len, p)!;
 					}
+					ptr++;
 				case '\'':
 					// Push char constant
-					char c = *ptr++;
+					ptr++;
 
-					if (*ptr++ != '\'') return UNEXPECTED_CHARACTER~;
+					char c = *ptr;
+
+					if (*++ptr != '\'') return UNEXPECTED_CHARACTER~;
 
 					Param p = { .type = INTEGER, .val.integer = (long)c };
 
 					stack_push(&stack, &stack_len, p)!;
+					ptr++;
 				case '{':
 					// Push integer constant
 					String s;
@@ -249,6 +290,7 @@ macro void? format(TerminfoState* state, String str, ...)
 						.val.integer = p.val.str.len
 					};
 					stack_push(&stack, &stack_len, pnew)!;
+					ptr++;
 				case '+':
 				case '-':
 				case '*':
@@ -260,11 +302,13 @@ macro void? format(TerminfoState* state, String str, ...)
 				case '=':
 				case '>':
 				case '<':
-					if (op == '-' && colon) nextcase default;
+				case 'A':
+				case 'O':
+					if ((op == '-' || op == '+') && colon) nextcase default;
 
 					// Arithmetic and logic operations
-					Param ap = stack_pop(&stack, &stack_len)!;
 					Param bp = stack_pop(&stack, &stack_len)!;
+					Param ap = stack_pop(&stack, &stack_len)!;
 
 					if (ap.type != INTEGER || bp.type != INTEGER)
 					{
@@ -300,14 +344,14 @@ macro void? format(TerminfoState* state, String str, ...)
 							r.val.integer = (long)(a > b);
 						case '<':
 							r.val.integer = (long)(a < b);
+						case 'A':
+							r.val.integer = (long)(a != 0 && b != 0);
+						case 'O':
+							r.val.integer = (long)(a != 0 || b != 0);
 					}
 
 					stack_push(&stack, &stack_len, r)!;
 					ptr++;
-				case 'A':
-				case 'O':
-					// Logical && and ||
-					break;
 				case '!':
 				case '~':
 					// Unary operators
@@ -317,76 +361,50 @@ macro void? format(TerminfoState* state, String str, ...)
 					switch (op)
 					{
 						case '!':
-							r.val.integer = (long)!((bool)r.val.integer);
+							r.val.integer = (long)!((bool)p.val.integer);
 						case '~':
-							r.val.integer = ~r.val.integer;
+							r.val.integer = ~p.val.integer;
 					}
 					stack_push(&stack, &stack_len, r)!;
+					ptr++;
 				case 'i':
 					// Add 1 to first two parameters
-					$if params.len == 2:
-						if (params.len < 2) return EXPECTED_PARAM~;
-						if (params[0].type != INTEGER
-							|| params[1].type != INTEGER)
-						{
-							return EXPECTED_INTEGER~;
-						}
+					if (params.len < 2) return EXPECTED_PARAM~;
+					if (params[0].type != INTEGER || params[1].type != INTEGER)
+					{
+						return EXPECTED_INTEGER~;
+					}
 
-						params[0].val.integer++;
-						params[1].val.integer++;
-					$else
-						return EXPECTED_PARAM~;
-					$endif
+					params[0].val.integer++;
+					params[1].val.integer++;
+					ptr++;
 				case '?':
-					// Start of if statement condition
+					// start of if statement
 					if_depth++;
 					ptr++;
 				case 't':
 					// End of if statement condition
-					Param p = stack_pop(&stack, &stack_len)!;
-					bool res = p.val.integer != 0;
-
-					if_true = res;
-
-					// Skip until %e or % if false;
-					while (!res && *ptr != '\0')
-					{
-						if (*ptr++ == '%')
-						{
-							if (*ptr == 'e')
-							{
-								nextcase 'e';
-							}
-							else if (*ptr == ';')
-							{
-								nextcase ';';
-							}
-						}
-					}
-
-					if_depth--;
-					ptr++;
-				case 'e':
-					// Start of else block
-					if (if_true)
-					{
-						if_depth++;
-						while (*ptr++ != '\0')
-						{
-							if (*ptr == '%' && ptr[1] == ';')
-							{
-								ptr++;
-								nextcase ';';
-							}
-						}
-					}
-					ptr++;
-				case ';':
-					// End of if else chain
 					if (if_depth <= 0) return NOT_IN_IF_STATEMENT~;
+
+					Param p = stack_pop(&stack, &stack_len)!;
+					if (p.type != INTEGER) return EXPECTED_INTEGER~;
 					ptr++;
+
+					if (p.val.integer == 0)
+					{
+						ptr = skip_branch(ptr, true)!;
+						if (ptr[-1] == ';') if_depth--; // there was no else
+					}
+				case 'e':
+					// else
+					if (if_depth <= 0) return NOT_IN_IF_STATEMENT~;
+					ptr = skip_branch(ptr + 1, false)!;
 					if_depth--;
-					if_true = false;
+				case ';':
+					// end of current if statement
+					if (if_depth <= 0) return NOT_IN_IF_STATEMENT~;
+					if_depth--;
+					ptr++;
 				default:
 					if (op == ':') colon = true;
 					if (lookback == null) lookback = ptr - 1;
@@ -400,14 +418,36 @@ macro void? format(TerminfoState* state, String str, ...)
 				lookback = null;
 				lookback_len = 0;
 				colon = false;
+				keep_going = false;
 			}
 		}
 		else
 		{
-			state.out(state.out_udata, (String)(ptr++)[:1]);
+			out(out_udata, (String)(ptr++)[:1]);
 		}
 	}
 
 	if (if_depth > 0) return IF_STATEMENT_INCOMPLETE~;
 	if (lookback != null) return UNEXPECTED_CHARACTER~;
+}
+
+fn String? expand_to_str(
+	Allocator allocator,
+	TerminfoState* state,
+	String str,
+	param_vals...,
+	TerminfoExpandPadFn pad = null,
+	void* pad_udata = null
+) => @pool()
+{
+	DString builder;
+	builder.tinit(capacity: str.len);
+
+	expand(state, str, fn (udata, s)
+	{
+		DString* builder = udata;
+		builder.append_string(s);
+	}, &builder, ...param_vals, pad: pad, pad_udata: pad_udata)!;
+
+	return builder.copy_str(allocator);
 }

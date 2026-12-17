@@ -148,37 +148,129 @@ fn void test_extended() @test
 	test::@error(ti.ext_string_cap("HEY"), terminfo::CAP_ABSENT);
 }
 
-fn void out(void* udata, String str)
+macro void assert_expand(
+	TerminfoState* state,
+	String str,
+	String expected,
+	...
+) @local => @pool()
 {
-	DString* dstr = udata;
-	dstr.append(str);
+	String res = terminfo::expand_to_str(tmem, state, str, ...$vaarg)!!;
+	test::eq(res, expected);
 }
 
 <*
  Test expansion of paramaterized capability strings
 *>
-fn void test_params() @test
+fn void test_params_basic() @test => @pool()
 {
 	TerminfoState state;
-	DString dstr;
+	state.init();
 
-	state.init(&out, &dstr, null, null);
+	assert_expand(&state, "hello", "hello");
+	assert_expand(&state, "100%%", "100%");
+	assert_expand(&state, "%p1%d", "10", 10);
+	assert_expand(&state, "%p2%d,%p1%d", "2,1", 1, 2);
+	assert_expand(&state, "%p1%c", "A", 65);
+	assert_expand(&state, "%p1%s!", "hi!", "hi");
+	assert_expand(&state, "%p1%l%d", "5", "hello");
+}
 
-	dstr.init(mem);
-	defer dstr.free();
+fn void test_params_constants() @test => @pool()
+{
+	TerminfoState state;
+	state.init();
 
-	terminfo::format(&state, "%p1%:-.01d%{100}", 1, "hi")!!;
+	assert_expand(&state, "%{42}%d", "42");
+	assert_expand(&state, "%'A'%c", "A");
+	assert_expand(&state, "%'A'%d", "65");
+}
 
-	String str = dstr.str_view();
-	test::eq(str, "1");
-	dstr.clear();
+fn void test_params_format() @test => @pool()
+{
+	TerminfoState state;
+	state.init();
 
-	terminfo::format(
-		&state,
-		"%?%p1%{1}%=%tFirst%e%p1%{2}%=%tSecond%eOther%;",
-		2,
-	)!!;
+	assert_expand(&state, "%p1%3d", "  7", 7);
+	assert_expand(&state, "%p1%02d", "07", 7);
+	assert_expand(&state, "%p1%:-4d|", "7   |", 7);
+	assert_expand(&state, "%p1%:+d", "+7", 7);
+	assert_expand(&state, "%p1%x %p1%X %p1%o", "ff FF 377", 255);
+	// Text after a flagged format must stay plain text
+	assert_expand(&state, "%p1%02dm", "07m", 7);
+}
 
-	str = dstr.str_view();
-	test::eq(str, "Second");
+fn void test_params_operators() @test => @pool()
+{
+	TerminfoState state;
+	state.init();
+
+	assert_expand(&state, "%p1%p2%+%d", "13", 10, 3);
+	assert_expand(&state, "%p1%p2%-%d", "7", 10, 3);
+	assert_expand(&state, "%p1%p2%*%d", "30", 10, 3);
+	assert_expand(&state, "%p1%p2%/%d", "3", 10, 3);
+	assert_expand(&state, "%p1%p2%m%d", "1", 10, 3);
+
+	assert_expand(&state, "%p1%p2%&%d", "8", 12, 10);
+	assert_expand(&state, "%p1%p2%|%d", "14", 12, 10);
+	assert_expand(&state, "%p1%p2%^%d", "6", 12, 10);
+	assert_expand(&state, "%p1%~%d", "-1", 0);
+
+	assert_expand(&state, "%p1%p2%=%d", "0", 10, 3);
+	assert_expand(&state, "%p1%p2%>%d", "1", 10, 3);
+	assert_expand(&state, "%p1%p2%<%d", "0", 10, 3);
+
+	assert_expand(&state, "%p1%p2%A%d", "0", 1, 0);
+	assert_expand(&state, "%p1%p2%O%d", "1", 1, 0);
+	assert_expand(&state, "%p1%!%d", "1", 0);
+	assert_expand(&state, "%p1%!%d", "0", 5);
+}
+
+fn void test_params_variables() @test => @pool()
+{
+	TerminfoState state;
+	state.init();
+
+	assert_expand(&state, "%p1%Pa%ga%d%ga%d", "55", 5);
+
+	// Static variables persist between calls
+	assert_expand(&state, "%p1%PA", "", 9);
+	assert_expand(&state, "%gA%d", "9");
+}
+
+fn void test_params_conditionals() @test => @pool()
+{
+	TerminfoState state;
+	state.init();
+
+	// No else
+	assert_expand(&state, "a%?%p1%tb%;c", "abc", 1);
+	assert_expand(&state, "a%?%p1%tb%;c", "ac", 0);
+
+	// Nested
+	String nested = "%?%p1%t%?%p2%tA%eB%;%eC%;";
+	assert_expand(&state, nested, "A", 1, 1);
+	assert_expand(&state, nested, "B", 1, 0);
+	assert_expand(&state, nested, "C", 0, 1);
+
+	// Else-if chain
+	String chain = "%?%p1%{1}%=%tone%e%p1%{2}%=%ttwo%emany%;";
+	assert_expand(&state, chain, "one", 1);
+	assert_expand(&state, chain, "two", 2);
+	assert_expand(&state, chain, "many", 3);
+}
+
+fn void test_params_real_capabilities() @test => @pool()
+{
+	TerminfoState state;
+	state.init();
+
+	// Cursor position (cup)
+	assert_expand(&state, "\e[%i%p1%d;%p2%dH", "\e[6;11H", 5, 10);
+
+	// 256 color foreground (setaf)
+	String setaf = "\e[%?%p1%{8}%<%t3%p1%d%e%p1%{16}%<%t9%p1%{8}%-%d%e38;5;%p1%d%;m";
+	assert_expand(&state, setaf, "\e[31m", 1);
+	assert_expand(&state, setaf, "\e[90m", 8);
+	assert_expand(&state, setaf, "\e[38;5;196m", 196);
 }
