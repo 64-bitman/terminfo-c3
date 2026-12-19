@@ -1,5 +1,5 @@
 <* Credit goes to unibillium for reference *>
-module terminfo;
+module terminfo @feat(POSIX);
 
 import std::io;
 import std::core::string;
